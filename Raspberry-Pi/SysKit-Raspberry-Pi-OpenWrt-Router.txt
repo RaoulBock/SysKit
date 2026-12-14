@@ -1,0 +1,384 @@
+SYSKIT - RASPBERRY PI OPENWRT ROUTER
+====================================
+
+A practical rebuild and configuration guide for the Raspberry Pi 3 Model B
+router project.
+
+1. HARDWARE AND SOFTWARE
+------------------------
+
+Hardware:
+- Raspberry Pi 3 Model B
+- 8GB microSD card
+- USB Wi-Fi adapter: Realtek RTL8188FTV
+- USB vendor/product ID: 0bda:f179
+
+Operating system:
+- OpenWrt 24.10.4
+- Target: bcm27xx/bcm2710
+- Image used:
+  openwrt-24.10.4-bcm27xx-bcm2710-rpi-3-ext4-factory.img
+
+The image was written to the microSD card and the Raspberry Pi was booted
+from that card.
+
+IMPORTANT:
+The exact USB Wi-Fi adapter model and chipset matter when installing drivers.
+This adapter was identified as a Realtek RTL8188FTV (0bda:f179). Do not assume
+that another adapter uses the same driver.
+
+2. NETWORK DESIGN
+-----------------
+
+The router uses two wireless connections:
+
+A. Built-in Raspberry Pi Wi-Fi (radio0)
+   - Mode: Client / Station (STA)
+   - Connects to the existing home Wi-Fi network.
+   - Network/interface: wwan
+   - SSID used during setup: BOCK WIFI
+   - Receives its upstream address using DHCP.
+
+B. USB Wi-Fi adapter (radio1)
+   - Used as a separate wireless access point (AP).
+   - Clients connect to this Wi-Fi network.
+   - The AP is connected to the LAN network.
+
+Wired LAN:
+   - Bridge: br-lan
+   - Ethernet device: eth0
+   - Router/LAN address: 10.71.71.1/24
+
+The intended traffic flow is:
+
+   Home Wi-Fi
+       |
+       v
+   Built-in Wi-Fi (radio0 / wwan)
+       |
+   Raspberry Pi / OpenWrt
+       |
+   LAN (br-lan) ---- Ethernet (eth0)
+       |
+   USB Wi-Fi (radio1 / AP)
+       |
+   Devices connected to the router's separate Wi-Fi
+
+Radio numbers can differ between devices and configurations. Confirm the
+actual mapping with:
+
+   iw dev
+   iw phy
+
+During this setup, the USB adapter was successfully used as radio1. Do not
+rely only on interface names such as wlan1; check the radio and interface
+shown by OpenWrt.
+
+3. BACK UP BEFORE MAKING CHANGES
+--------------------------------
+
+THIS STEP IS IMPORTANT. Create a backup before editing any OpenWrt
+configuration file.
+
+Connect to the router using SSH, then run:
+
+   mkdir -p /root/openwrt-backups
+   sysupgrade -b /root/openwrt-backups/openwrt-before-changes.tar.gz
+
+This creates an OpenWrt backup archive containing the configuration files
+that OpenWrt includes in its backup.
+
+You can also make a separate copy of the three files being edited:
+
+   cp -a /etc/config/network /root/openwrt-backups/network
+   cp -a /etc/config/firewall /root/openwrt-backups/firewall
+   cp -a /etc/config/wireless /root/openwrt-backups/wireless
+
+Check that the backup files exist:
+
+   ls -lh /root/openwrt-backups
+
+If possible, copy the backup archive off the router to your computer as well.
+A backup stored only on the router may be lost if the microSD card fails or
+the router needs to be re-flashed.
+
+Do not edit the configuration files until the backup has been created.
+
+4. USB WI-FI ADAPTER AND DRIVERS
+--------------------------------
+
+Adapter identified:
+   Realtek RTL8188FTV
+   USB ID: 0bda:f179
+
+Useful commands to identify the adapter and available wireless interfaces:
+
+   lsusb
+   dmesg | grep -iE 'rtl|firmware|wlan|wifi'
+   iw dev
+   iw phy
+
+During troubleshooting, the following packages were installed:
+
+   kmod-rt2800-lib
+   kmod-rt2800-usb
+   kmod-rt2x00-lib
+   kmod-rt2x00-usb
+   kmod-usb-core
+   kmod-usb-uhci
+   kmod-usb-ohci
+   kmod-usb2
+   usbutils
+
+The Realtek-specific driver/firmware components used during the later
+troubleshooting included:
+
+   kmod-rtl8xxxu
+   rtl8188fu-firmware
+
+Other packages installed during the router setup included:
+
+   openvpn-openssl
+   luci-app-openvpn
+   nano
+
+NOTE:
+The RT2800/RT2x00 packages were part of the packages installed during
+troubleshooting; they are not the chipset driver identification for the
+RTL8188FTV adapter. Driver support can depend on the exact adapter revision
+and OpenWrt build. Check the adapter with lsusb, dmesg and iw dev after
+installation. Do not blindly install every package listed here on a different
+OpenWrt release.
+
+5. CONFIGURATION FILES
+----------------------
+
+The three main OpenWrt configuration files edited for this setup are:
+
+   /etc/config/network
+   /etc/config/firewall
+   /etc/config/wireless
+
+Edit them with nano, for example:
+
+   nano /etc/config/network
+   nano /etc/config/firewall
+   nano /etc/config/wireless
+
+A. /etc/config/network
+
+This file controls the network interfaces, LAN bridge and upstream connection.
+
+Important settings in this setup:
+
+- LAN uses the br-lan bridge.
+- Ethernet device eth0 is part of the LAN bridge.
+- LAN address is 10.71.71.1 with a /24 subnet.
+- The upstream wireless client interface is named wwan.
+- The wwan interface uses DHCP to receive its address from the home network.
+
+Check the file carefully before saving. The wwan interface must use the
+correct DHCP protocol setting:
+
+   option proto 'dhcp'
+
+B. /etc/config/firewall
+
+This file controls traffic between the LAN and upstream network.
+
+The intended arrangement is:
+
+- LAN is the trusted local network.
+- WAN is the upstream network zone.
+- LAN-to-WAN forwarding allows LAN clients to reach the internet through
+  the upstream connection.
+- The upstream wireless client interface (wwan) must be associated with
+  the appropriate WAN firewall zone for this design.
+
+OpenWrt configurations can use different zone and interface names. Check
+the actual network interface names and firewall zone membership rather than
+copying a firewall file from another router without reviewing it.
+
+C. /etc/config/wireless
+
+This file controls both wireless radios.
+
+Built-in Wi-Fi:
+- radio0
+- Client/Station (STA) mode
+- Connects to the home Wi-Fi network.
+- Uses the wwan network.
+
+USB Wi-Fi:
+- radio1
+- Access Point (AP) mode
+- Provides the separate Wi-Fi network.
+- Connects to the LAN network.
+
+IMPORTANT - CHANGE YOUR WI-FI NAME AND PASSWORD HERE:
+
+Open the wireless configuration:
+
+   nano /etc/config/wireless
+
+Find the wireless access point section for the USB adapter (radio1). In its
+config wifi-iface section, change these two options:
+
+   option ssid 'YOUR_WIFI_NAME'
+   option key 'YOUR_WIFI_PASSWORD'
+
+Replace:
+- YOUR_WIFI_NAME with the wireless network name you want people to see.
+- YOUR_WIFI_PASSWORD with the password clients must enter to connect.
+
+For example, use your own values:
+
+   option ssid 'MyRouterWiFi'
+   option key 'ChooseYourOwnStrongPassword'
+
+Do not leave the example values in your live configuration.
+
+Make sure you are editing the AP section for radio1, not the built-in
+radio0 client section. The radio0 SSID is the name of the existing home
+Wi-Fi network that the router connects to.
+
+Use WPA2-PSK (or another encryption mode supported by your clients and
+configured OpenWrt build). Do not configure an open access point unless
+you deliberately intend the network to have no password.
+
+6. APPLYING CONFIGURATION CHANGES
+---------------------------------
+
+After saving the configuration files, apply the changes:
+
+   wifi reload
+
+If network or firewall settings were changed, restart the relevant services
+or reboot the router during a maintenance window:
+
+   /etc/init.d/network restart
+   /etc/init.d/firewall restart
+
+A reboot can also be used:
+
+   reboot
+
+WARNING:
+Restarting networking can interrupt your SSH connection. If connected over
+Wi-Fi, you may temporarily lose access while the router applies the changes.
+Where possible, make network changes while connected by Ethernet and keep
+your backup available.
+
+7. VERIFY THE ROUTER
+--------------------
+
+After the router has restarted, connect again and check:
+
+Wireless radios and interfaces:
+
+   iw dev
+
+Network interfaces:
+
+   ip addr
+   ip route
+
+USB adapter detection:
+
+   lsusb
+   dmesg | grep -iE 'rtl|firmware|wlan|wifi'
+
+Check that:
+- The built-in Wi-Fi is connected to the home Wi-Fi network.
+- The wwan interface receives an upstream IP address.
+- The LAN bridge has 10.71.71.1/24.
+- The USB Wi-Fi adapter appears as the expected radio/interface.
+- The USB radio is broadcasting the SSID configured in its AP section.
+- A client can connect to the AP and reach the internet.
+
+8. RESTORING A BACKUP
+---------------------
+
+If a configuration change causes problems, restore the individual files
+from the copies made before editing.
+
+For example:
+
+   cp -a /root/openwrt-backups/network /etc/config/network
+   cp -a /root/openwrt-backups/firewall /etc/config/firewall
+   cp -a /root/openwrt-backups/wireless /etc/config/wireless
+
+Then restart the relevant services or reboot.
+
+Keep the original backup archive safe. If you need to restore the complete
+OpenWrt backup, use the OpenWrt sysupgrade restore process appropriate for
+the installed release and verify the backup before applying it.
+
+9. USEFUL COMMANDS
+------------------
+
+Show wireless devices:
+
+   iw dev
+
+Show wireless physical radios:
+
+   iw phy
+
+Show USB devices:
+
+   lsusb
+
+Show recent kernel messages:
+
+   dmesg | tail -n 100
+
+Show network addresses:
+
+   ip addr
+
+Show routing table:
+
+   ip route
+
+Show installed packages related to the adapter:
+
+   opkg list-installed | grep -Ei 'rtl|rt2|rt28|firmware|usb'
+
+View wireless configuration:
+
+   cat /etc/config/wireless
+
+View network configuration:
+
+   cat /etc/config/network
+
+View firewall configuration:
+
+   cat /etc/config/firewall
+
+10. SECURITY AND MAINTENANCE
+----------------------------
+
+- Keep a backup before every significant configuration change.
+- Store a copy of important backups somewhere other than the router.
+- Use a strong password for the wireless access point.
+- Do not publish Wi-Fi passwords, VPN credentials, private keys or other
+  secrets in GitHub repositories.
+- Review configuration files before sharing them; they may contain personal
+  network names, passwords or other sensitive settings.
+- Verify driver compatibility before upgrading OpenWrt.
+- Keep a record of package names and configuration changes.
+
+PROJECT NOTES
+-------------
+
+This guide records the hardware, OpenWrt image, network design and packages
+used during the Raspberry Pi router project. It is intended as a rebuild
+reference, not a byte-for-byte copy of the router's live configuration.
+
+The exact final contents of the three /etc/config files should be backed up
+from the working router. Review those files before using this guide to
+rebuild the same setup on another SD card.
+
+SysKit - Simplifying IT, one script at a time.
